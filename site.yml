@@ -1,0 +1,31 @@
+---
+- name: Deploy and run S3 backup
+  hosts: backup_nodes
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  pre_tasks:
+    - name: Load backup configuration from local env file
+      ansible.builtin.include_role:
+        name: s3_backup
+        tasks_from: load_env_config.yml
+      tags: [always]
+
+  tasks:
+    - name: Install server-side backup script and cron
+      ansible.builtin.include_role:
+        name: s3_backup
+        tasks_from: install.yml
+      tags: [install, always]
+
+    - name: Seed local document manifests for delta sync
+      ansible.builtin.include_role:
+        name: s3_backup
+        tasks_from: seed_manifests.yml
+      tags: [seed, never]
+
+    - name: Run backup workflow
+      ansible.builtin.include_role:
+        name: s3_backup
+      tags: [backup, always]

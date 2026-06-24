@@ -1,0 +1,56 @@
+---
+- name: Validate required secrets are available
+  ansible.builtin.assert:
+    that:
+      - backup_s3_access_key | length > 0
+      - backup_s3_secret_key | length > 0
+    fail_msg: "Missing secrets. Set BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY in your local env file."
+
+- name: Ensure server backup config directory exists
+  ansible.builtin.file:
+    path: "{{ backup_server_config_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Ensure server backup state directory exists
+  ansible.builtin.file:
+    path: "{{ backup_server_state_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Ensure server backup temp directory exists
+  ansible.builtin.file:
+    path: "{{ backup_server_tmp_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Install server backup environment file
+  ansible.builtin.template:
+    src: "server_backup.env.j2"
+    dest: "{{ backup_server_env_path }}"
+    mode: "0600"
+  no_log: true
+
+- name: Install server backup script
+  ansible.builtin.copy:
+    src: "server_backup.sh"
+    dest: "{{ backup_server_script_path }}"
+    mode: "0700"
+
+- name: Install server backup cron entry
+  ansible.builtin.template:
+    src: "server_backup.cron.j2"
+    dest: "{{ backup_server_cron_path }}"
+    mode: "0644"
+
+- name: Ensure backup log file exists
+  ansible.builtin.file:
+    path: "{{ backup_server_log_path }}"
+    state: touch
+    mode: "0640"
+
+- name: Ensure backup history file exists
+  ansible.builtin.file:
+    path: "{{ backup_server_history_path }}"
+    state: touch
+    mode: "0640"

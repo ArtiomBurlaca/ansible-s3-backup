@@ -1,0 +1,157 @@
+---
+- name: Restore latest PostgreSQL dumps from S3
+  hosts: backup_nodes
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+
+  vars:
+    restore_confirm: false
+    restore_local_dir: "/tmp/ansible-db-restore"
+
+  pre_tasks:
+    - name: Load backup configuration from local env file
+      ansible.builtin.include_role:
+        name: s3_backup
+        tasks_from: load_env_config.yml
+
+  tasks:
+    - name: Require explicit confirmation for destructive restore
+      ansible.builtin.assert:
+        that:
+          - restore_confirm | bool
+        fail_msg: "Database restore is destructive. Re-run with -e restore_confirm=true."
+
+    - name: Ensure restore work directory exists
+      ansible.builtin.file:
+        path: "{{ restore_local_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Pull amazon/aws-cli image for S3 download
+      ansible.builtin.command:
+        argv:
+          - docker
+          - pull
+          - amazon/aws-cli:latest
+      changed_when: true
+
+    - name: Resolve latest dump object key for each database
+      environment:
+        AWS_ACCESS_KEY_ID: "{{ backup_s3_access_key }}"
+        AWS_SECRET_ACCESS_KEY: "{{ backup_s3_secret_key }}"
+      ansible.builtin.shell: >
+        docker run --rm
+        -e AWS_ACCESS_KEY_ID
+        -e AWS_SECRET_ACCESS_KEY
+        amazon/aws-cli:latest
+        s3 ls "s3://{{ backup_s3_bucket }}/{{ backup_s3_prefix }}/database/"
+        --recursive
+        --endpoint-url "{{ backup_s3_endpoint_url }}"
+        --region "{{ backup_s3_region }}"
+        --only-show-errors
+        | awk '{print $1, $2, $4}'
+        | grep -F "database-{{ item.name }}-{{ item.database }}-"
+        | sort
+        | tail -n 1
+        | awk '{print $3}'
+      args:
+        executable: /bin/bash
+      loop: "{{ backup_postgres_targets }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: restore_latest_dump_keys
+      changed_when: false
+      no_log: true
+
+    - name: Ensure every database has at least one dump in S3
+      ansible.builtin.assert:
+        that:
+          - item.stdout is defined
+          - item.stdout | trim | length > 0
+          - item.stdout | trim != "None"
+        fail_msg: "No dump found in S3 for {{ item.item.name }}."
+      loop: "{{ restore_latest_dump_keys.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Download latest dump for each database
+      environment:
+        AWS_ACCESS_KEY_ID: "{{ backup_s3_access_key }}"
+        AWS_SECRET_ACCESS_KEY: "{{ backup_s3_secret_key }}"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - -e
+          - AWS_ACCESS_KEY_ID
+          - -e
+          - AWS_SECRET_ACCESS_KEY
+          - -v
+          - "{{ restore_local_dir }}:/restore"
+          - amazon/aws-cli:latest
+          - s3
+          - cp
+          - "s3://{{ backup_s3_bucket }}/{{ item.stdout | trim }}"
+          - "/restore/database-{{ item.item.name }}.sql"
+          - --endpoint-url
+          - "{{ backup_s3_endpoint_url }}"
+          - --region
+          - "{{ backup_s3_region }}"
+          - --only-show-errors
+      loop: "{{ restore_latest_dump_keys.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      changed_when: true
+      no_log: true
+
+    - name: Restore latest dump into each database
+      ansible.builtin.shell: >
+        docker exec
+        -e PGPASSWORD={{ item.item.password | quote }}
+        {{ item.item.container | quote }}
+        psql
+        -U {{ item.item.user | quote }}
+        -d postgres
+        -v ON_ERROR_STOP=1
+        -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{{ item.item.database }}' AND pid <> pg_backend_pid();"
+        &&
+        docker exec
+        -e PGPASSWORD={{ item.item.password | quote }}
+        {{ item.item.container | quote }}
+        dropdb
+        -U {{ item.item.user | quote }}
+        --if-exists {{ item.item.database | quote }}
+        &&
+        docker exec
+        -e PGPASSWORD={{ item.item.password | quote }}
+        {{ item.item.container | quote }}
+        createdb
+        -U {{ item.item.user | quote }}
+        {{ item.item.database | quote }}
+        &&
+        cat {{ restore_local_dir | quote }}/database-{{ item.item.name }}.sql
+        | docker exec
+          -i
+          -e PGPASSWORD={{ item.item.password | quote }}
+          {{ item.item.container | quote }}
+          psql
+          -U {{ item.item.user | quote }}
+          -d {{ item.item.database | quote }}
+          -v ON_ERROR_STOP=1
+      args:
+        executable: /bin/bash
+      loop: "{{ restore_latest_dump_keys.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      changed_when: true
+      no_log: true
+
+    - name: Remove downloaded restore dumps
+      ansible.builtin.file:
+        path: "{{ restore_local_dir }}/database-{{ item.item.name }}.sql"
+        state: absent
+      loop: "{{ restore_latest_dump_keys.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"

@@ -1,0 +1,75 @@
+---
+- name: Validate required environment variables
+  ansible.builtin.assert:
+    that:
+      - lookup('env', 'BACKUP_ANSIBLE_HOST') | length > 0
+      - lookup('env', 'BACKUP_S3_ACCESS_KEY') | length > 0
+      - lookup('env', 'BACKUP_S3_SECRET_KEY') | length > 0
+      - lookup('env', 'BACKUP_S3_BUCKET') | length > 0
+      - lookup('env', 'BACKUP_S3_ENDPOINT_URL') | length > 0
+      - lookup('env', 'BACKUP_S3_PREFIX') | length > 0
+      - lookup('env', 'DB_TARGET_COUNT') | length > 0
+    fail_msg: >-
+      Missing required variables. Copy example.env to local.env, fill in values,
+      then run ./run-backup.sh
+
+- name: Load scalar backup settings from environment
+  ansible.builtin.set_fact:
+    backup_s3_access_key: "{{ lookup('env', 'BACKUP_S3_ACCESS_KEY') }}"
+    backup_s3_secret_key: "{{ lookup('env', 'BACKUP_S3_SECRET_KEY') }}"
+    backup_s3_bucket: "{{ lookup('env', 'BACKUP_S3_BUCKET') }}"
+    backup_s3_region: "{{ lookup('env', 'BACKUP_S3_REGION') | default('eu-central', true) }}"
+    backup_s3_endpoint_url: "{{ lookup('env', 'BACKUP_S3_ENDPOINT_URL') }}"
+    backup_s3_prefix: "{{ lookup('env', 'BACKUP_S3_PREFIX') }}"
+    backup_s3_encrypt: "{{ lookup('env', 'BACKUP_S3_ENCRYPT') | default('false') | bool }}"
+    backup_database_enabled: "{{ lookup('env', 'BACKUP_DATABASE_ENABLED') | default('true') | bool }}"
+    backup_documents_enabled: "{{ lookup('env', 'BACKUP_DOCUMENTS_ENABLED') | default('true') | bool }}"
+    backup_documents_mode: "{{ lookup('env', 'BACKUP_DOCUMENTS_MODE') | default('sync') }}"
+    backup_documents_sync_strategy: "{{ lookup('env', 'BACKUP_DOCUMENTS_SYNC_STRATEGY') | default('full') }}"
+    backup_database_retention_days: "{{ lookup('env', 'BACKUP_DATABASE_RETENTION_DAYS') | default('7') | int }}"
+    backup_server_script_path: "{{ lookup('env', 'BACKUP_SERVER_SCRIPT_PATH') | default('/usr/local/sbin/s3-backup.sh', true) }}"
+    backup_server_config_dir: "{{ lookup('env', 'BACKUP_SERVER_CONFIG_DIR') | default('/etc/s3-backup', true) }}"
+    backup_server_env_path: "{{ lookup('env', 'BACKUP_SERVER_ENV_PATH') | default('/etc/s3-backup/backup.env', true) }}"
+    backup_server_cron_schedule: "{{ lookup('env', 'BACKUP_SERVER_CRON_SCHEDULE') | default('0 2 * * *', true) }}"
+
+- name: Build PostgreSQL targets from environment
+  ansible.builtin.set_fact:
+    backup_postgres_targets: "{{ backup_postgres_targets | default([]) + [ {
+      'name': lookup('env', 'DB_' ~ item ~ '_NAME'),
+      'container': lookup('env', 'DB_' ~ item ~ '_CONTAINER'),
+      'database': lookup('env', 'DB_' ~ item ~ '_DATABASE'),
+      'user': lookup('env', 'DB_' ~ item ~ '_USER'),
+      'password': lookup('env', 'DB_' ~ item ~ '_PASSWORD')
+    } ] }}"
+  loop: "{{ range(0, lookup('env', 'DB_TARGET_COUNT') | int) | list }}"
+  loop_control:
+    loop_var: item
+
+- name: Build document sources from environment
+  ansible.builtin.set_fact:
+    backup_document_sources: "{{ backup_document_sources | default([]) + [ {
+      'label': lookup('env', 'DOC_' ~ item ~ '_LABEL'),
+      'path': lookup('env', 'DOC_' ~ item ~ '_PATH')
+    } ] }}"
+  loop: "{{ range(0, lookup('env', 'DOC_SOURCE_COUNT') | int) | list }}"
+  loop_control:
+    loop_var: item
+
+- name: Derive document path list for Ansible tasks
+  ansible.builtin.set_fact:
+    backup_documents_source_paths: "{{ backup_document_sources | map(attribute='path') | list }}"
+
+- name: Validate database targets were loaded
+  ansible.builtin.assert:
+    that:
+      - backup_postgres_targets | length > 0
+      - backup_postgres_targets | map(attribute='password') | select('equalto', '') | list | length == 0
+    fail_msg: "PostgreSQL targets are incomplete. Check DB_TARGET_COUNT and DB_N_* variables in your local env file."
+  when: backup_database_enabled | bool
+
+- name: Validate document sources were loaded
+  ansible.builtin.assert:
+    that:
+      - backup_document_sources | length > 0
+    fail_msg: "Document sources are incomplete. Check DOC_SOURCE_COUNT and DOC_N_* variables in your local env file."
+  when: backup_documents_enabled | bool

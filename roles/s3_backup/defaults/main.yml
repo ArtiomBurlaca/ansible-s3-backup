@@ -1,0 +1,30 @@
+---
+backup_s3_encryption_mode: "AES256"
+backup_s3_storage_class: "STANDARD"
+
+backup_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
+backup_local_work_dir: "/tmp/ansible-backups"
+
+backup_documents_mirror_root: "files-mirror"
+backup_documents_delete_removed: true
+backup_documents_state_dir: "/var/lib/ansible-s3-backup"
+backup_documents_state_file: "{{ backup_documents_state_dir }}/documents.last_success"
+backup_s3_max_concurrent_requests: 32
+backup_s3_multipart_threshold: "64MB"
+backup_s3_multipart_chunksize: "32MB"
+backup_documents_archive_name: "documents-{{ backup_timestamp }}.tar.gz"
+
+backup_database_retention_enabled: true
+backup_keep_local_files: false
+
+backup_server_lock_path: "/var/lock/s3-backup.lock"
+backup_server_aws_cli_image: "amazon/aws-cli:latest"
+backup_server_state_dir: "/var/lib/s3-backup"
+backup_server_tmp_dir: "/tmp/s3-backup"
+backup_server_cron_path: "/etc/cron.d/s3-backup"
+backup_server_log_path: "/var/log/s3-backup.log"
+backup_server_history_path: "/var/log/s3-backup-history.tsv"
+
+backup_postgres_targets: []
+backup_document_sources: []
+backup_documents_source_paths: []

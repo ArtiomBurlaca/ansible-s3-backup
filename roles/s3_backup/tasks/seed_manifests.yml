@@ -1,0 +1,30 @@
+---
+- name: Ensure local work directory exists
+  ansible.builtin.file:
+    path: "{{ backup_local_work_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Ensure documents state directory exists
+  ansible.builtin.file:
+    path: "{{ backup_documents_state_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Build current file manifests from local filesystem
+  ansible.builtin.shell: >
+    find {{ item | quote }} -type f -printf '%P\n' | sort > {{ backup_documents_state_dir | quote }}/documents-manifest-{{ sync_idx }}.txt
+  args:
+    executable: /bin/bash
+  loop: "{{ backup_documents_source_paths }}"
+  loop_control:
+    index_var: sync_idx
+    label: "{{ item }}"
+  changed_when: true
+
+- name: Update local manifest seed timestamp
+  ansible.builtin.shell: >
+    touch {{ backup_documents_state_file | quote }}
+  args:
+    executable: /bin/bash
+  changed_when: true

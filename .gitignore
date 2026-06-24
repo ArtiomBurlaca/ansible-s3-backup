@@ -1,0 +1,8 @@
+.ansible/
+*.retry
+vault-pass.txt
+
+# Local environment files with real secrets (never commit)
+local.env
+*.env
+!example.env
